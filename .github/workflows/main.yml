@@ -1,0 +1,73 @@
+name: Setup ngrok and Remote Desktop
+
+on:
+  workflow_dispatch:
+
+jobs:
+  setup-ngrok:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Download and extract ngrok
+        shell: powershell
+        run: |
+          Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip -DestinationPath ngrok
+
+      - name: Authenticate ngrok
+        shell: powershell
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+        run: ngrok\ngrok.exe authtoken $Env:NGROK_AUTH_TOKEN
+
+      - name: Enable Remote Desktop
+        shell: powershell
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1
+          Set-LocalUser -Name "runneradmin" -Password (ConvertTo-SecureString -AsPlainText "P@ssw0rd!" -Force)
+
+      - name: Start ngrok and keep workflow alive
+        shell: powershell
+        run: |
+          Write-Host "Starting ngrok tunnel..."
+          Start-Process -NoNewWindow -FilePath "ngrok\ngrok.exe" -ArgumentList "tcp 3389" -PassThru
+          Start-Sleep -Seconds 5
+
+          $retry = 0
+          $tcpUrl = ""
+          while ($retry -lt 10) {
+            try {
+              $tunnelStatus = Invoke-RestMethod http://localhost:4040/api/tunnels -ErrorAction SilentlyContinue
+              if ($tunnelStatus.tunnels) {
+                $tcpUrl = $tunnelStatus.tunnels | Where-Object { $_.proto -eq "tcp" } | Select-Object -ExpandProperty public_url
+                if ($tcpUrl) {
+                  Write-Host "Ngrok tunnel established at: $tcpUrl"
+                  break
+                }
+              }
+            } catch {
+              Write-Host "Waiting for ngrok tunnel..."
+            }
+            Start-Sleep -Seconds 2
+            $retry++
+          }
+
+          if (-not $tcpUrl) {
+            throw "Could not extract ngrok endpoint"
+          }
+
+          # Show username, password, and your tag name
+          Write-Host "🔑 Username: runneradmin"
+          Write-Host "🔐 Password: P@ssw0rd!"
+          Write-Host "🏷️ Tag Name: 𝕃𝕆ℝ𝔻 𝕄𝕌𝔻𝔸𝕊𝕊𝕀ℝ 𝕏 𝕃𝕆ℝ𝔻 𝕀𝕋𝔸ℂℍ𝕀"
+
+          Write-Host "Workflow will now wait indefinitely to keep session alive..."
+          while ($true) {
+            Start-Sleep -Seconds 300
+          }
